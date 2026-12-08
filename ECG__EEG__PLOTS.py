@@ -1,152 +1,202 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# In[8]:
-
-
-## initialising file directory, defining data-sets
-
 import os
-
-output_folder = "/home/jacob-manning/attys_data/exported graphs"
-
-recording_name = "Oliver eyes open2"
-
-# Create recording-specific folder
-save_folder = os.path.join(output_folder, recording_name)
-
-os.makedirs(save_folder, exist_ok=True)
-
-
-## BASH COMMANDS
-
+import glob
 import argparse
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.signal import butter, filtfilt, iirnotch, welch
 
-parser = argparse.ArgumentParser(description="Attys Recording Analysis")
+# ==============================================================================
+# CLI COMMAND PARSING & ARGUMENTS
+# ==============================================================================
 
+parser = argparse.ArgumentParser(description="Attys Biosignal Batch Processing")
 parser.add_argument(
     "command",
     choices=["export", "analyse"],
     help="Choose whether to export graphs or analyse recordings"
 )
+parser.add_argument(
+    "--dir", "-d",
+    default="/home/jacob-manning/attys_data/Attys Recordings",
+    help="Path to single participant folder OR main folder containing participant subfolders"
+)
+parser.add_argument(
+    "--subject", "-s",
+    default=None,
+    help="Override participant name (optional)"
+)
 
 args = parser.parse_args()
+export_graphs = (args.command == "export")
+input_path = args.dir
+output_folder = "/home/jacob-manning/attys_data/exported graphs"
+t_start = 20
+t_end = 40
+fs = 250  # Sampling rate in Hz
 
+STATE_NAMES = [
+    "1_eyes_open",
+    "2_eyes_closed",
+    "3_20min_state",
+    "4_ending_state"
+]
 
-# In[ ]:
+# ==============================================================================
+# DETECT PARTICIPANT FOLDERS
+# ==============================================================================
 
+# Check if input_path contains subfolders (multiple participants) or TSV files directly (single participant)
+if os.path.exists(input_path):
+    subfolders = [
+        os.path.join(input_path, d) for d in os.listdir(input_path)
+        if os.path.isdir(os.path.join(input_path, d)) and not d.startswith('.')
+    ]
+    if subfolders:
+        participant_folders = sorted(subfolders)
+    else:
+        participant_folders = [input_path]
+else:
+    print(f"Error: Path '{input_path}' does not exist.")
+    exit(1)
 
-## Loading files and assigning values and variables
+print(f"==================================================")
+print(f" Found {len(participant_folders)} participant folder(s) to process")
+print(f"==================================================")
 
-import pandas as pd
-import numpy as np
-import matplotlib.pyplot as plt
-from scipy.signal import butter, filtfilt, iirnotch, welch, spectrogram
+# ==============================================================================
+# SIGNAL PROCESSING HELPERS
+# ==============================================================================
 
-#1. Load the TSV file (replace with your file name)
-filename = "/home/jacob-manning/attys_data/Attys Recordings/Oliver Tests 05.11/attysecg-2026-04-11-14-33-04.tsv"
-df = pd.read_csv(filename, sep='\t', header=None)
-
-t_start = 20 
-t_end = 40  
-
-
-# Slice the dataframe to only include rows within this time range
-df_snippet = df[(df[0] >= t_start) & (df[0] <= t_end)]
-
-time = df[0]
-ecg_raw = df[3]  # Channel 1
-eeg_raw = df[2]  # Channel 2
-HRV = df[1]
-
-
-# 3. Optional: Filter EEG in Python (0.5 - 35 Hz Bandpass + 50Hz Notch)
 def filter_eeg(data, fs=250):
-    b_notch, a_notch = iirnotch(w0=50.0, Q=30.0, fs=fs)   # 50 Hz Powerline Notch Filter (use 60.0 for US)
+    """Applies a 50 Hz Notch filter + 0.5-30 Hz Bandpass filter to EEG data."""
+    b_notch, a_notch = iirnotch(w0=50.0, Q=30.0, fs=fs)
     data_notch = filtfilt(b_notch, a_notch, data)
-
-    # 0.5 - 30 Hz Bandpass Filter for brainwaves
     b_band, a_band = butter(N=2, Wn=[0.5, 30.0], btype='bandpass', fs=fs)
     data_filtered = filtfilt(b_band, a_band, data_notch)
     return data_filtered
 
+# ==============================================================================
+# PROCESSING LOOP ACROSS PARTICIPANTS & STATES
+# ==============================================================================
 
-eeg_filtered = filter_eeg(eeg_raw) * 1e6  # Convert V to uV
-ecg_mv = ecg_raw * 1e3                   # Convert V to mV
+for p_folder in participant_folders:
+    # Determine subject name from folder name
+    if args.subject and len(participant_folders) == 1:
+        subject_name = args.subject
+    else:
+        folder_name = os.path.basename(os.path.normpath(p_folder))
+        # e.g., 'Oliver Tests 05.11' -> 'Oliver'
+        subject_name = folder_name.split()[0] if folder_name else "Participant"
 
-fs = 250  # Sampling rate in Hz
-freqs, psd = welch(eeg_filtered, fs=fs, nperseg=fs*2)  # Power Spectral Density using Welch
+    # Find TSV files in this participant's folder, sorted chronologically
+    all_tsv_files = sorted(glob.glob(os.path.join(p_folder, "*.tsv")))
+    valid_tsv_files = [f for f in all_tsv_files if os.path.getsize(f) > 50000]
 
+    if not valid_tsv_files:
+        print(f"\nSkipping '{p_folder}' (no valid TSV files found).")
+        continue
 
-# In[9]:
+    # Pair up to 4 recordings with the 4 state names
+    datasets = {}
+    for idx, state_name in enumerate(STATE_NAMES):
+        if idx < len(valid_tsv_files):
+            datasets[state_name] = valid_tsv_files[idx]
 
+    print(f"\n--------------------------------------------------")
+    print(f" Participant: {subject_name} ({p_folder})")
+    print(f" Processing {len(datasets)} state recording(s):")
+    for st, pth in datasets.items():
+        print(f"   [{st}] -> {os.path.basename(pth)}")
+    print(f"--------------------------------------------------")
 
-plot_mask = (time >= t_start) & (time <= t_end)
-time_plot = time[plot_mask]
-ecg_plot = ecg_mv[plot_mask]
-eeg_plot = eeg_filtered[plot_mask]
-HRV_plot = HRV[plot_mask]
+    for state_name, file_path in datasets.items():
+        # 1. Load dataset
+        df = pd.read_csv(file_path, sep='\t', header=None)
 
-# Plotting both EEG and ECG
-fig_ecg_eeg = plt.figure(figsize=(14, 8))
+        time = df[0]
+        eeg_raw = df[2]  # Channel 2
+        ecg_raw = df[3]  # Channel 1
 
-# Subplot 1: ECG (Channel 1)
-plt.subplot(2, 1, 1)
-plt.plot(time_plot, ecg_plot, color='crimson', linewidth=1.2, label='ECG (Channel 1)')
-plt.ylabel('Voltage (mV)')
-plt.title(f'Attys Biosignal Snippet ({t_start}s to {t_end}s)')
-plt.grid(True, linestyle='--', alpha=0.6)
-plt.legend(loc='upper right')
+        # 2. Filter signals
+        eeg_filtered = filter_eeg(eeg_raw) * 1e6  # Convert V to uV
+        ecg_mv = ecg_raw * 1e3                   # Convert V to mV
 
-# Subplot 2: EEG (Channel 2)
-plt.subplot(2, 1, 2)
-plt.plot(time_plot, eeg_plot, color='royalblue', linewidth=1.0, label='EEG (Channel 2 - Filtered)')
-plt.xlabel('Time (seconds)')
-plt.ylabel('Amplitude (µV)')
-plt.grid(True, linestyle='--', alpha=0.6)
-plt.legend(loc='upper right')
+        # 3. Slice time snippet
+        plot_mask = (time >= t_start) & (time <= t_end)
+        time_plot = time[plot_mask]
+        ecg_plot = ecg_mv[plot_mask]
+        eeg_plot = eeg_filtered[plot_mask]
 
-plt.tight_layout()
-plt.show()
+        # ----------------------------------------------------------------------
+        # Figure 1: ECG & EEG Time Snippet
+        # ----------------------------------------------------------------------
+        fig_ecg_eeg = plt.figure(figsize=(14, 8))
 
+        plt.subplot(2, 1, 1)
+        plt.plot(time_plot, ecg_plot, color='crimson', linewidth=1.2, label='ECG (Channel 1)')
+        plt.ylabel('Voltage (mV)')
+        plt.title(f'{subject_name} - {state_name.replace("_", " ").title()} ({t_start}s to {t_end}s)')
+        plt.grid(True, linestyle='--', alpha=0.6)
+        plt.legend(loc='upper right')
 
-# Welch's Power Spectral Density (PSD)
+        plt.subplot(2, 1, 2)
+        plt.plot(time_plot, eeg_plot, color='royalblue', linewidth=1.0, label='EEG (Channel 2 - Filtered)')
+        plt.xlabel('Time (seconds)')
+        plt.ylabel('Amplitude (µV)')
+        plt.grid(True, linestyle='--', alpha=0.6)
+        plt.legend(loc='upper right')
 
+        plt.tight_layout()
+        plt.show()
 
-fig_psd = plt.figure(figsize=(10, 5))
-plt.plot(freqs, psd, color='darkviolet', linewidth=2)
-plt.xlim(0, 35)  # Focus on 0 to 35 Hz
-plt.xlabel('Frequency (Hz)')
-plt.ylabel('Power ($\mu V^2 / Hz$)')
-plt.title('EEG Power Spectral Density (PSD)')
-plt.grid(True, linestyle='--', alpha=0.6)
+        # ----------------------------------------------------------------------
+        # Figure 2: Welch Power Spectral Density (PSD)
+        # ----------------------------------------------------------------------
+        freqs, psd = welch(eeg_filtered, fs=fs, nperseg=fs*2)
 
-# Highlight Standard EEG Bands 
+        fig_psd = plt.figure(figsize=(10, 5))
+        plt.plot(freqs, psd, color='darkviolet', linewidth=2)
+        plt.xlim(0, 35)
+        plt.xlabel('Frequency (Hz)')
+        plt.ylabel('Power ($\mu V^2 / Hz$)')
+        plt.title(f'{subject_name} - {state_name.replace("_", " ").title()} EEG Power Spectral Density (PSD)')
+        plt.grid(True, linestyle='--', alpha=0.6)
 
-plt.axvspan(0.5, 4, color='lightblue', alpha=0.3, label='Delta (0.5-4 Hz)')
-plt.axvspan(4, 8, color='green', alpha=0.2, label='Theta (4-8 Hz)')
-plt.axvspan(8, 12, color='gold', alpha=0.3, label='Alpha (8-12 Hz)')
-plt.axvspan(12, 30, color='orange', alpha=0.2, label='Beta (12-30 Hz)')
+        # Highlight EEG Bands
+        plt.axvspan(0.5, 4, color='lightblue', alpha=0.3, label='Delta (0.5-4 Hz)')
+        plt.axvspan(4, 8, color='green', alpha=0.2, label='Theta (4-8 Hz)')
+        plt.axvspan(8, 12, color='gold', alpha=0.3, label='Alpha (8-12 Hz)')
+        plt.axvspan(12, 30, color='orange', alpha=0.2, label='Beta (12-30 Hz)')
 
-plt.legend(loc='upper right')
-plt.show()
-plt.get_fignums()
+        plt.legend(loc='upper right')
+        plt.show()
 
+        # ----------------------------------------------------------------------
+        # Export Graphs to State-Condition Folders
+        # ----------------------------------------------------------------------
+        if export_graphs:
+            state_folder = os.path.join(output_folder, state_name)
+            os.makedirs(state_folder, exist_ok=True)
 
-# In[ ]:
+            fig_ecg_eeg.savefig(
+                os.path.join(state_folder, f"{subject_name}_ECG_EEG.png"),
+                dpi=300,
+                bbox_inches="tight"
+            )
 
+            fig_psd.savefig(
+                os.path.join(state_folder, f"{subject_name}_PSD.png"),
+                dpi=300,
+                bbox_inches="tight"
+            )
+            print(f" Saved: {state_folder}/{subject_name}_ECG_EEG.png & {subject_name}_PSD.png")
 
-## Saving data
-if export_graphs:
-    fig_ecg_eeg.savefig(
-        os.path.join(save_folder, "ECG_EEG.png"),
-        dpi=300,
-        bbox_inches="tight"
-    )
+        # Close figures to prevent RAM accumulation
+        plt.close(fig_ecg_eeg)
+        plt.close(fig_psd)
 
-    fig_psd.savefig(
-        os.path.join(save_folder, "PSD.png"),
-        dpi=300,
-        bbox_inches="tight"
-    )
-
+print("\nProcessing complete for all participants!")
