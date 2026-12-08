@@ -39,17 +39,16 @@ t_end = 40
 fs = 250  # Sampling rate in Hz
 
 STATE_NAMES = [
-    "1_eyes_open",
-    "2_eyes_closed",
-    "3_20min_state",
-    "4_ending_state"
+    ("1_eyes_open",   ["open"]),
+    ("2_eyes_closed", ["close", "closed"]),
+    ("3_20min_state", ["20", "twenty", "mid"]),
+    ("4_ending_state", ["end", "ending", "post", "final"])
 ]
 
 # ==============================================================================
 # DETECT PARTICIPANT FOLDERS
 # ==============================================================================
 
-# Check if input_path contains subfolders (multiple participants) or TSV files directly (single participant)
 if os.path.exists(input_path):
     subfolders = [
         os.path.join(input_path, d) for d in os.listdir(input_path)
@@ -84,15 +83,13 @@ def filter_eeg(data, fs=250):
 # ==============================================================================
 
 for p_folder in participant_folders:
-    # Determine subject name from folder name
     if args.subject and len(participant_folders) == 1:
         subject_name = args.subject
     else:
         folder_name = os.path.basename(os.path.normpath(p_folder))
-        # e.g., 'Oliver Tests 05.11' -> 'Oliver'
         subject_name = folder_name.split()[0] if folder_name else "Participant"
 
-    # Find TSV files in this participant's folder, sorted chronologically
+    # Find TSV files, sorted chronologically
     all_tsv_files = sorted(glob.glob(os.path.join(p_folder, "*.tsv")))
     valid_tsv_files = [f for f in all_tsv_files if os.path.getsize(f) > 50000]
 
@@ -100,15 +97,29 @@ for p_folder in participant_folders:
         print(f"\nSkipping '{p_folder}' (no valid TSV files found).")
         continue
 
-    # Pair up to 4 recordings with the 4 state names
+    # Pair files using Keyword Matching first; fall back to Chronological Order
     datasets = {}
-    for idx, state_name in enumerate(STATE_NAMES):
-        if idx < len(valid_tsv_files):
-            datasets[state_name] = valid_tsv_files[idx]
+    used_files = set()
+
+    # 1. Keyword-based matching
+    for state_key, keywords in STATE_NAMES:
+        for f in valid_tsv_files:
+            fname_lower = os.path.basename(f).lower()
+            if any(kw in fname_lower for kw in keywords) and f not in used_files:
+                datasets[state_key] = f
+                used_files.add(f)
+                break
+
+    # 2. Chronological fallback if keywords didn't match all 4 files
+    if len(datasets) < min(4, len(valid_tsv_files)):
+        remaining_files = [f for f in valid_tsv_files if f not in used_files]
+        for idx, (state_key, _) in enumerate(STATE_NAMES):
+            if state_key not in datasets and remaining_files:
+                datasets[state_key] = remaining_files.pop(0)
 
     print(f"\n--------------------------------------------------")
     print(f" Participant: {subject_name} ({p_folder})")
-    print(f" Processing {len(datasets)} state recording(s):")
+    print(f" Paired {len(datasets)} state recording(s):")
     for st, pth in datasets.items():
         print(f"   [{st}] -> {os.path.basename(pth)}")
     print(f"--------------------------------------------------")
@@ -151,7 +162,10 @@ for p_folder in participant_folders:
         plt.legend(loc='upper right')
 
         plt.tight_layout()
-        plt.show()
+
+        # Only display interactively if in 'analyse' mode
+        if not export_graphs:
+            plt.show()
 
         # ----------------------------------------------------------------------
         # Figure 2: Welch Power Spectral Density (PSD)
@@ -173,7 +187,10 @@ for p_folder in participant_folders:
         plt.axvspan(12, 30, color='orange', alpha=0.2, label='Beta (12-30 Hz)')
 
         plt.legend(loc='upper right')
-        plt.show()
+
+        # Only display interactively if in 'analyse' mode
+        if not export_graphs:
+            plt.show()
 
         # ----------------------------------------------------------------------
         # Export Graphs to State-Condition Folders
@@ -195,7 +212,7 @@ for p_folder in participant_folders:
             )
             print(f" Saved: {state_folder}/{subject_name}_ECG_EEG.png & {subject_name}_PSD.png")
 
-        # Close figures to prevent RAM accumulation
+        # Close figures to avoid memory leaks
         plt.close(fig_ecg_eeg)
         plt.close(fig_psd)
 
