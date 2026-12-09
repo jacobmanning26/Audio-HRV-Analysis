@@ -14,7 +14,7 @@ Save each participant's 4 recordings into their own subfolder inside `Attys Reco
 
 ```text
 Attys Recordings/
-├── Oliver/
+├── Subject_1/
 │   ├── attysecg-2026-04-11-14-33-04.tsv   (1_eyes_open)
 │   ├── attysecg-2026-04-11-14-34-22.tsv   (2_eyes_closed)
 │   ├── attysecg-2026-04-11-14-35-28.tsv   (3_20min_state)
@@ -32,17 +32,17 @@ When executing `python ECG__EEG__PLOTS.py export`, graphs are organized by state
 ```text
 exported graphs/
 ├── 1_eyes_open/
-│   ├── Oliver_ECG_EEG.png
-│   └── Oliver_PSD.png
+│   ├── Subject_1_ECG_EEG.png
+│   └── Subject_1_PSD.png
 ├── 2_eyes_closed/
-│   ├── Oliver_ECG_EEG.png
-│   └── Oliver_PSD.png
+│   ├── Subject_1_ECG_EEG.png
+│   └── Subject_1_PSD.png
 ├── 3_20min_state/
-│   ├── Oliver_ECG_EEG.png
-│   └── Oliver_PSD.png
+│   ├── Subject_1_ECG_EEG.png
+│   └── Subject_1_PSD.png
 └── 4_ending_state/
-    ├── Oliver_ECG_EEG.png
-    └── Oliver_PSD.png
+    ├── Subject_1_ECG_EEG.png
+    └── Subject_1_PSD.png
 ```
 
 ---
